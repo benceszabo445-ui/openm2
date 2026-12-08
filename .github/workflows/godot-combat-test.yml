@@ -1,0 +1,73 @@
+name: Godot OpenM2 integration V4
+on:
+  push:
+    branches: [godot-bridge-v4]
+    paths:
+      - 'godot-integration/**'
+      - '.github/workflows/godot-combat-test.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      - name: Build actual OpenM2 server
+        run: cargo build --locked -p m2-server --bin openm2-server
+      - name: Install test dependencies
+        run: |
+          python3 -m venv /tmp/godot-bridge-venv
+          /tmp/godot-bridge-venv/bin/pip install websockets==15.0.1 cryptography==45.0.7
+          curl --fail --location --retry 3 'https://github.com/godotengine/godot/releases/download/4.5.1-stable/Godot_v4.5.1-stable_linux.x86_64.zip' -o /tmp/godot.zip
+          echo '02ec53d1cc7dbb9cc6355393c61b9ab43d1244751a124f10248a4802830788cd  /tmp/godot.zip' | sha256sum -c -
+          unzip -q /tmp/godot.zip -d /tmp/godot-bin
+      - name: Godot combat, loot and respawn
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          spid=""
+          bpid=""
+          ipid=""
+          cleanup() {
+            if [[ -n "$ipid" ]]; then kill "$ipid" 2>/dev/null || true; fi
+            if [[ -n "$bpid" ]]; then kill "$bpid" 2>/dev/null || true; fi
+            if [[ -n "$spid" ]]; then kill "$spid" 2>/dev/null || true; fi
+            cat "$tmp/server.log" "$tmp/bridge.log" 2>/dev/null || true
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Local CI CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$tmp/ca.key" -out "$tmp/ca.pem"
+          openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout "$tmp/server.key" -out "$tmp/server.csr"
+          printf '%s\n' 'subjectAltName=DNS:localhost' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature,keyEncipherment' 'extendedKeyUsage=serverAuth' 'authorityKeyIdentifier=keyid,issuer' 'subjectKeyIdentifier=hash' > "$tmp/ext.cnf"
+          openssl x509 -req -in "$tmp/server.csr" -CA "$tmp/ca.pem" -CAkey "$tmp/ca.key" -CAcreateserial -days 1 -extfile "$tmp/ext.cnf" -out "$tmp/server.pem"
+          /tmp/godot-bridge-venv/bin/python godot-integration/test_oidc.py > "$tmp/oidc.log" 2>&1 &
+          ipid=$!
+          for i in {1..20}; do curl -fsS http://127.0.0.1:18881/health && break; kill -0 "$ipid"; sleep 1; done
+          curl -fsS http://127.0.0.1:18881/health
+          printf '%s\n' '[[provider]]' 'id = "ci"' 'name = "CI only"' 'issuer = "http://127.0.0.1:18881"' 'client_id = "godot-ci"' > "$tmp/providers.toml"
+          mkdir "$tmp/content"
+          printf '%s\n' 'format = 1' 'name = "CI test world"' > "$tmp/content/content.toml"
+          printf '%s\n' 'format = 1' '[[map]]' 'name = "test"' 'base = [9600, 2700]' 'size = [256, 256]' > "$tmp/content/maps.toml"
+          mkdir "$tmp/content/spawns"
+          printf '%s\n' 'format = 1' '[[monster]]' 'vnum = 1001' 'name = "Training Wolf"' 'kind = "monster"' 'level = 1' 'hp = 60' 'damage = [4,6]' 'experience = 100' 'gold = [7,7]' 'attack_range = 1.5' 'moves = false' '[[monster]]' 'vnum = 1002' 'name = "Training Keeper"' 'kind = "npc"' 'moves = false' > "$tmp/content/monsters.toml"
+          printf '%s\n' 'format = 1' '[[group]]' 'map = "test"' 'at = [35,82]' 'monster = 1001' 'respawn = 2' '[[npc]]' 'map = "test"' 'at = [32,83]' 'monster = 1002' > "$tmp/content/spawns/field.toml"
+          printf '%s\n' 'format = 1' '[[item]]' 'vnum = 27001' 'name = "Training Potion"' > "$tmp/content/items.toml"
+          printf '%s\n' 'format = 1' '[[drop]]' 'monster = 1001' 'item = 27001' 'count = 1' 'chance = 100' > "$tmp/content/drops.toml"
+          target/debug/openm2-server content check "$tmp/content"
+          target/debug/openm2-server serve --memory --providers "$tmp/providers.toml" --content "$tmp/content" --ready-line --tls-cert "$tmp/server.pem" --tls-key "$tmp/server.key" > "$tmp/server.log" 2>&1 &
+          spid=$!
+          for i in {1..60}; do grep -q '^ready auth=' "$tmp/server.log" && break; kill -0 "$spid"; sleep 1; done
+          grep -q '^ready auth=' "$tmp/server.log"
+          /tmp/godot-bridge-venv/bin/python godot-integration/bridge.py --ca "$tmp/ca.pem" --test-login > "$tmp/bridge.log" 2>&1 &
+          bpid=$!
+          for i in {1..20}; do grep -q BRIDGE_READY "$tmp/bridge.log" && break; kill -0 "$bpid"; sleep 1; done
+          grep -q BRIDGE_READY "$tmp/bridge.log"
+          timeout 80s /tmp/godot-bin/Godot_v4.5.1-stable_linux.x86_64 --headless --path godot-integration/client --script res://combat_smoke.gd | tee "$tmp/godot.log"
+          grep -q GODOT_COMBAT_WORLD_OK "$tmp/godot.log"
