@@ -1,0 +1,24 @@
+name: Godot server foundation
+on:
+  push:
+    branches: [godot-server-test]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  server-foundation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      - name: Test game logic and wire protocol
+        run: cargo test --locked -p m2-server-core -p m2-protocol
+      - name: Build server binary
+        run: cargo build --locked -p m2-server --bin openm2-server
+      - name: Check executable
+        run: target/debug/openm2-server --version
