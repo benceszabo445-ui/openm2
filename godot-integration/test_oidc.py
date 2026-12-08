@@ -42,10 +42,13 @@ class Handler(BaseHTTPRequestHandler):
             q=parse_qs(u.query)
             nonce=q.get("nonce",[""])[0]
             challenge=q.get("challenge",[""])[0]
+            subject=q.get("subject",["godot-ci-player"])[0]
+            if subject not in ("godot-ci-player","Alpha","Beta"):
+                self.reply({"error":"bad_subject"},400);return
             if len(nonce)!=32 or len(challenge)!=43:
                 self.reply({"error":"bad_request"},400);return
             code=secrets.token_urlsafe(24)
-            grants[code]=(nonce,challenge,time.time()+60)
+            grants[code]=(nonce,challenge,time.time()+60,subject)
             self.reply({"code":code})
         else:
             self.reply({"error":"not_found"},404)
@@ -61,6 +64,6 @@ class Handler(BaseHTTPRequestHandler):
         if not grant or grant[2]<time.time() or get("grant_type")!="authorization_code" or get("client_id")!=CLIENT or get("redirect_uri")!=REDIRECT or b64(hashlib.sha256(get("code_verifier").encode()).digest())!=grant[1]:
             self.reply({"error":"invalid_grant"},400);return
         now=int(time.time())
-        self.reply({"id_token":token({"iss":ISSUER,"sub":"godot-ci-player","aud":CLIENT,"iat":now,"exp":now+300,"nonce":grant[0]}),"access_token":secrets.token_urlsafe(24),"token_type":"Bearer","expires_in":300})
+        self.reply({"id_token":token({"iss":ISSUER,"sub":grant[3],"aud":CLIENT,"iat":now,"exp":now+300,"nonce":grant[0]}),"access_token":secrets.token_urlsafe(24),"token_type":"Bearer","expires_in":300})
 
 HTTPServer(("127.0.0.1",18881),Handler).serve_forever()
