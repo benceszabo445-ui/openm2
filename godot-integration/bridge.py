@@ -48,7 +48,7 @@ async def main(args):
                     if not isinstance(payload, bytes) or not payload or len(payload) > 8192:
                         raise ValueError("Invalid client packet")
                     # This first milestone accepts Hello, Pong, StartSignIn only.
-                    allowed = (1, 2, 4, 5, 6, 7, 9, 15, 16, 17) if game else ((1, 2, 27, 28) if args.test_login else (1, 2, 27))
+                    allowed = (1, 2, 4, 5, 6, 7, 9, 10, 11, 12, 13, 15, 16, 17) if game else ((1, 2, 27, 28) if args.test_login else (1, 2, 27))
                     if payload[0] not in allowed:
                         raise ValueError("Login/gameplay not enabled")
                     writer.write(encode_length(len(payload)) + payload)
