@@ -1,0 +1,6 @@
+; Engine configuration file.
+config_version=5
+[application]
+config/name="OpenM2 Godot Bridge Smoke Test"
+[rendering]
+renderer/rendering_method="gl_compatibility"
