@@ -1,0 +1,5 @@
+# Godot integration milestone 1
+
+An isolated development-only bridge for OpenM2 protocol 4. Godot uses a loopback WebSocket, the Python gateway connects to the actual auth server with verified TLS 1.3 and ALPN openm2/1. Binary WebSocket packets contain one unframed OpenM2 message. The gateway applies the OpenM2 length prefix and frame limits.
+
+The CI smoke test builds the actual server, uses temporary memory storage and a local test certificate, runs Godot headless, checks Welcome, sign-in options and two heartbeat responses. No original assets, accounts, credentials or C1 map are included. No production service is deployed. The bridge intentionally refuses login/gameplay messages and binds only to localhost. Do not expose it on the internet. Production requires secure WSS, real authentication and session isolation; character selection, movement, game-port connections and coordinate mapping are later milestones. Godot 4.5.1 is the CI test version, not a claim about the existing Android project's version.
