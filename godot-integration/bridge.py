@@ -1,4 +1,4 @@
-"""Loopback-only protocol-v4 development bridge. No login or public deployment."""
+"""Loopback-only protocol-v4 bridge. Auth/game support for CI, not production."""
 import asyncio
 import ssl
 import argparse
@@ -33,8 +33,14 @@ async def main(args):
         writer = None
         tasks = []
         try:
+            route = ws.request.path
+            if route not in ("/", "/auth", "/game") or (route == "/game" and not args.test_login):
+                await ws.close(code=1008, reason="Unsupported route")
+                return
+            game = route == "/game"
+            upstream = args.game_port if game else args.auth_port
             reader, writer = await asyncio.wait_for(asyncio.open_connection(
-                "127.0.0.1", args.auth_port, ssl=ctx, server_hostname="localhost"), 10)
+                "127.0.0.1", upstream, ssl=ctx, server_hostname="localhost"), 10)
             if writer.get_extra_info("ssl_object").selected_alpn_protocol() != "openm2/1":
                 raise ValueError("Unexpected ALPN")
             async def to_server():
@@ -42,7 +48,8 @@ async def main(args):
                     if not isinstance(payload, bytes) or not payload or len(payload) > 8192:
                         raise ValueError("Invalid client packet")
                     # This first milestone accepts Hello, Pong, StartSignIn only.
-                    if payload[0] not in (1, 2, 27):
+                    allowed = (1, 2, 4, 5, 6, 7) if game else ((1, 2, 27, 28) if args.test_login else (1, 2, 27))
+                    if payload[0] not in allowed:
                         raise ValueError("Login/gameplay not enabled")
                     writer.write(encode_length(len(payload)) + payload)
                     await writer.drain()
@@ -75,4 +82,6 @@ if __name__ == "__main__":
     p.add_argument("--ca", required=True)
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--auth-port", type=int, default=11002)
+    p.add_argument("--game-port", type=int, default=13001)
+    p.add_argument("--test-login", action="store_true")
     asyncio.run(main(p.parse_args()))
